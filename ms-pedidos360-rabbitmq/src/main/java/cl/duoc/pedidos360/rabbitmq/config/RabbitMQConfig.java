@@ -193,12 +193,16 @@ public class RabbitMQConfig {
         return template;
     }
 
+    @Value("${pedidos360.rabbit.listeners.auto-startup:true}")
+    private boolean listenersAutoStartup;
+
     @Bean
     public SimpleRabbitListenerContainerFactory rabbitListenerContainerFactory(
             ConnectionFactory connectionFactory) {
         SimpleRabbitListenerContainerFactory factory = new SimpleRabbitListenerContainerFactory();
         factory.setConnectionFactory(connectionFactory);
         factory.setMessageConverter(jsonMessageConverter());
+        factory.setAutoStartup(listenersAutoStartup);
         return factory;
     }
 
