@@ -10,6 +10,53 @@ Proyecto desarrollado para la asignatura **DSY1107 — Desarrollo Cloud Native I
 - Abraham Lopez ([@AbrahamSilverhand](https://github.com/AbrahamSilverhand))
 - Sebastián Rodriguez ([@Mihokus](https://github.com/Mihokus))
 
+## Inicio rápido (EFT)
+
+### Puertos y URLs de acceso
+
+| Componente | Local | Producción |
+|---|---|---|
+| Frontend (Angular) | http://localhost:4200 | https://thankful-river-06284c40f.5.azurestaticapps.net |
+| BFF | http://localhost:8080 | https://pedidos360.onrender.com |
+| ms-pedidos360-orders | http://localhost:8081 | https://pedidos360-orders.onrender.com |
+| ms-pedidos360-catalog | http://localhost:8082 | https://pedidos360-catalog.onrender.com |
+| ms-pedidos360-rabbitmq | http://localhost:8083 | https://pedidos360-rabbitmq.onrender.com |
+| ms-pedidos360-kafka | http://localhost:8084 | <URL de ms-pedidos360-kafka en Render> |
+| RabbitMQ AMQP (nodo 1 / nodo 2) | 5672 / 5673 | 20.114.208.83 |
+| RabbitMQ Management (nodo 1 / nodo 2) | http://localhost:15672 / :15673 | http://20.114.208.83:15672 |
+| Kafka brokers | 9092 · 9093 · 9094 | 20.49.8.94 |
+| Kafka UI | http://localhost:8090 | http://20.49.8.94:8090 |
+
+### Comandos para levantar el sistema
+
+```bash
+# 0. Variables: copiar los ejemplos y completar
+cp .env.example .env
+cp ms-pedidos360-rabbitmq/.env.example ms-pedidos360-rabbitmq/.env
+cp ms-pedidos360-kafka/.env.example ms-pedidos360-kafka/.env
+
+# 1. Clúster RabbitMQ (2 nodos + management)
+cd ms-pedidos360-rabbitmq && docker compose up -d && cd ..
+
+# 2. Kafka (3 ZooKeeper + 3 brokers + Kafka UI)
+cd ms-pedidos360-kafka && docker compose up -d && cd ..
+
+# 3. Microservicios (uno por terminal, con las variables del .env cargadas)
+cd ms-pedidos360-orders   && ./mvnw spring-boot:run   # 8081
+cd ms-pedidos360-catalog  && ./mvnw spring-boot:run   # 8082
+cd ms-pedidos360-rabbitmq && ./mvnw spring-boot:run   # 8083
+cd ms-pedidos360-kafka    && ./mvnw spring-boot:run   # 8084
+cd ms-pedidos360-bff      && ./mvnw spring-boot:run   # 8080
+
+# 4. Frontend
+cd frontend-pedidos360 && npm install && ng serve     # 4200
+```
+
+### Usuario de prueba (IDaaS)
+
+Iniciar sesión en el frontend con el usuario de prueba del tenant `joralapp.onmicrosoft.com`
+(ver `TEST_USER_EMAIL` en `.env.example`; la contraseña se envía al docente por correo).
+
 ## URLs en producción
 
 | Componente               | URL                                                                                                              |
@@ -21,6 +68,8 @@ Proyecto desarrollado para la asignatura **DSY1107 — Desarrollo Cloud Native I
 | Microservicio Catalog    | [https://pedidos360-catalog.onrender.com](https://pedidos360-catalog.onrender.com)                               |
 | Microservicio RabbitMQ   | [https://pedidos360-rabbitmq.onrender.com](https://pedidos360-rabbitmq.onrender.com)                             |
 | RabbitMQ Management UI   | [http://20.114.208.83:15672](http://20.114.208.83:15672)                                                         |
+| Microservicio Kafka      | <URL de ms-pedidos360-kafka en Render>                                                                           |
+| Kafka UI                 | [http://20.49.8.94:8090](http://20.49.8.94:8090)                                                                 |
 
 ## Arquitectura
 
@@ -115,6 +164,23 @@ pedidos360/
 | `q.pedidos360.audit`         | `audit.#`               | `q.pedidos360.audit.dlq`         |
 
 Cada cola tiene su propia DLQ independiente, configurada con `x-dead-letter-exchange` y `x-dead-letter-routing-key`. Los mensajes que superen el número máximo de reintentos (NACK sin requeue) se derivan automáticamente a la DLQ correspondiente.
+
+### Registro de mensajes no entregados
+
+`DeadLetterConsumer` (`ms-pedidos360-rabbitmq`) escucha las 3 DLQ y registra cada mensaje en el log con la cola de origen, el motivo del rechazo (header `x-death`), el número de intentos y el contenido:
+
+```
+[DLQ] Mensaje no entregado | dlq=q.pedidos360.audit.dlq | colaOrigen=q.pedidos360.audit | motivo=rejected | intentos=1 | payload={...}
+```
+
+### Infraestructura (`ms-pedidos360-rabbitmq/docker-compose.yml`)
+
+| Nodo | AMQP | Management |
+| --- | --- | --- |
+| `rabbitmq1` | 5672 | 15672 |
+| `rabbitmq2` | 5673 | 15673 |
+
+Ambos nodos usan la imagen `rabbitmq:3.13-management` y comparten la Erlang cookie (`RABBITMQ_COOKIE` en `.env`) para formar el clúster.
 
 ### Eventos publicados
 
@@ -295,7 +361,7 @@ Accede en `http://localhost:4200`.
 
 | Variable               | Dónde           | Descripción                                                     |
 | ---------------------- | --------------- | --------------------------------------------------------------- |
-| `SUPABASE_DB_PASSWORD` | orders, catalog | Contraseña de conexión a la base de datos                       |
+| `SUPABASE_DB_PASSWORD` | orders, catalog, rabbitmq | Contraseña de conexión a la base de datos                       |
 | `AZURE_AD_ISSUER_URI`  | bff             | Issuer del tenant de Azure AD (tiene valor por defecto)         |
 | `AZURE_AD_AUDIENCE`    | bff             | Audience esperado del JWT (tiene valor por defecto)             |
 | `ORDERS_SERVICE_URL`   | bff             | URL del microservicio de orders (por defecto `localhost:8081`)  |
@@ -308,6 +374,10 @@ Accede en `http://localhost:4200`.
 | `KAFKA_SERVICE_URL`    | bff             | URL del microservicio de Kafka (por defecto `localhost:8084`)   |
 | `KAFKA_PUBLIC_HOST`    | docker-compose  | Host que anuncian los brokers a los clientes externos           |
 | `KAFKA_UI_PASSWORD`    | docker-compose  | Contraseña de Kafka UI                                          |
+| `RABBITMQ_USER` / `RABBITMQ_PASS` | docker-compose RabbitMQ | Usuario y clave del clúster RabbitMQ                |
+| `RABBITMQ_COOKIE`      | docker-compose RabbitMQ | Erlang cookie compartida por los 2 nodos               |
+
+Todas las variables están documentadas en `.env.example` (raíz), `ms-pedidos360-rabbitmq/.env.example` y `ms-pedidos360-kafka/.env.example`.
 
 ## Autenticación y autorización
 
@@ -348,6 +418,15 @@ Cada petición al backend pasa por dos capas de validación de JWT (defensa en p
 
 - `POST /api/messages/publish` — publicar un mensaje manualmente (Admin/Operator)
 - `GET /api/messages/queue/{queueName}` — consultar mensajes en cola (Admin)
+
+**Administración RabbitMQ** (`ms-pedidos360-rabbitmq`, `/api/admin`)
+
+- `POST /api/admin/queues` — crear cola
+- `DELETE /api/admin/queues/{name}` — eliminar cola
+- `POST /api/admin/exchanges` — crear exchange
+- `DELETE /api/admin/exchanges/{name}` — eliminar exchange
+- `POST /api/admin/bindings` — crear binding
+- `DELETE /api/admin/bindings` — eliminar binding
 
 ## Notas de arquitectura
 
